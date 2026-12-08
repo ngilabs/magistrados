@@ -308,9 +308,20 @@
       width: 100%;
       padding: 0;
     }
-    body:not(.print-contracheque-mode) .rep-person-mensal {
+    body:not(.print-contracheque-mode) .rep-person {
       page-break-after: always;
       break-after: page;
+    }
+    body:not(.print-contracheque-mode) table.rep-tbl {
+      font-size: 6.7pt;
+    }
+    body:not(.print-contracheque-mode) table.rep-tbl th,
+    body:not(.print-contracheque-mode) table.rep-tbl td {
+      padding: 1.4px 4px;
+    }
+    body:not(.print-contracheque-mode) .rep-person-hdr {
+      padding: 2.5px 6px;
+      font-size: 8pt;
     }
     body:not(.print-contracheque-mode) #contrachequePrintArea {
       display: none !important;
@@ -520,31 +531,13 @@
 
   <div class="field">
     <label for="searchInput">Matrícula ou Nome</label>
-    <input type="text" id="searchInput" placeholder="Buscar matrícula ou nome (vazio = todos)" autocomplete="off">
+    <input type="text" id="searchInput" placeholder="Buscar matrícula ou nome" autocomplete="off">
     <div id="autocompleteList" class="autocomplete-list"></div>
   </div>
-
-  <div class="field">
-    <label for="compSelect">Competência (Contracheque / Excel)</label>
-    <select id="compSelect"></select>
-  </div>
-
-  <div class="field">
-    <label for="folhaSelect">Folha (Contracheque)</label>
-    <select id="folhaSelect"></select>
-  </div>
-
-  <button class="btn btn-primary" onclick="exportVerticalPdf(true)">Exportar PDF (Relatório)</button>
-  <button class="btn btn-primary" onclick="exportContrachequePdf()">Exportar PDF (Contracheque)</button>
-  <button class="btn btn-secondary" onclick="exportExcel('full')">Exportar Excel</button>
 </div>
 
 <div class="page-wrapper">
   <div class="report-sheet" id="reportArea"></div>
-</div>
-
-<div id="contrachequePrintArea">
-  <div class="a4-page" id="contrachequePage"></div>
 </div>
 
 <script>
@@ -553,10 +546,7 @@ let DATA = {"people":[{"m":"1186990","n":"AGENOR FERREIRA DE LIMA FILHO","adm":"
 
 const searchInput = document.getElementById("searchInput");
 const acList = document.getElementById("autocompleteList");
-const compSelect = document.getElementById("compSelect");
-const folhaSelect = document.getElementById("folhaSelect");
 const reportArea = document.getElementById("reportArea");
-const pageEl = document.getElementById("contrachequePage");
 document.getElementById("toolbarLogo").src = LOGO_DATA_URI;
 
 let currentMat = null;
@@ -593,25 +583,10 @@ function getKeysForMat(mat) {
   return Object.keys(DATA.records).filter(k => k.startsWith(prefix));
 }
 
-function populateCompsFor(mat) {
-  const keys = mat ? getKeysForMat(mat) : Object.keys(DATA.records);
-  const comps = [...new Set(keys.map(k => k.split("|")[1]))].sort((a, b) => {
-    const [ma, ya] = a.split("/").map(Number);
-    const [mb, yb] = b.split("/").map(Number);
-    return (yb * 100 + mb) - (ya * 100 + ma);
-  });
-  const prevComp = compSelect.value;
-  compSelect.innerHTML = comps.map(c => `<option value="${c}">${c}</option>`).join("");
-  if (comps.includes(prevComp)) compSelect.value = prevComp;
-  else if (comps.includes("11/2026")) compSelect.value = "11/2026";
-}
-
 function selectPerson(mat) {
   if (!mat) {
     currentMat = null;
     searchInput.value = "";
-    populateCompsFor(null);
-    updateFolhas();
     renderReport();
     return;
   }
@@ -620,25 +595,7 @@ function selectPerson(mat) {
   currentMat = mat;
   searchInput.value = `${person.m} - ${person.n}`;
   acList.style.display = "none";
-
-  populateCompsFor(mat);
-  updateFolhas();
   renderReport();
-}
-
-function updateFolhas() {
-  const comp = compSelect.value;
-  const keys = currentMat
-    ? getKeysForMat(currentMat).filter(k => k.split("|")[1] === comp)
-    : Object.keys(DATA.records).filter(k => k.split("|")[1] === comp);
-  const folhas = [...new Set(keys.map(k => k.split("|")[2]))].sort((a, b) => {
-    if (a === "MENSAL") return -1;
-    if (b === "MENSAL") return 1;
-    return a.localeCompare(b);
-  });
-  folhaSelect.innerHTML = folhas.map(f => `<option value="${f}">${f}</option>`).join("");
-  if (folhas.includes("MENSAL")) folhaSelect.value = "MENSAL";
-  renderContracheque();
 }
 
 function renderContracheque() {
@@ -838,9 +795,6 @@ acList.addEventListener("mousedown", (e) => {
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".field")) acList.style.display = "none";
 });
-
-compSelect.addEventListener("change", updateFolhas);
-folhaSelect.addEventListener("change", renderContracheque);
 
 // --- Gerador XLSX nativo (100% offline, com estilos, bordas, mesclagem e fórmulas) ---
 function crc32(bytes) {
@@ -1368,39 +1322,66 @@ function renderReport(allPeople = false) {
       </table>`;
   }
 
-  let blocksMensalHtml = "";
-  let blocks13Html = "";
-  let countMensal = 0;
-  let count13 = 0;
+  let blocksHtml = "";
+  let countPeople = 0;
 
   for (const p of peopleToRender) {
+    const pVantM = Object.fromEntries(comps.map(c => [c, 0]));
+    const pDescM = Object.fromEntries(comps.map(c => [c, 0]));
+    for (const c of comps) {
+      const rec = DATA.records[`${p.m}|${c}|MENSAL`];
+      if (!rec) continue;
+      for (const [cat, , , val] of rec.it) {
+        if (cat === "desc") pDescM[c] += val;
+        else pVantM[c] += val;
+      }
+    }
     const tblMensal = buildRubTable(p.m, comps, "MENSAL", grandVant, grandDesc);
-    if (tblMensal) {
-      countMensal++;
-      blocksMensalHtml += `
-        <div class="rep-person rep-person-mensal">
-          <div class="rep-person-hdr">Matrícula: ${escapeHtml(p.m)} &nbsp;—&nbsp; ${escapeHtml(p.n)}</div>
-          <div class="rep-rubricas-wrap">${tblMensal}</div>
-        </div>`;
-    }
 
+    const pVant13 = Object.fromEntries(comps13.map(c => [c, 0]));
+    const pDesc13 = Object.fromEntries(comps13.map(c => [c, 0]));
+    for (const c of comps13) {
+      const rec = DATA.records[`${p.m}|${c}|13º - Segunda Parcela`];
+      if (!rec) continue;
+      for (const [cat, , , val] of rec.it) {
+        if (cat === "desc") pDesc13[c] += val;
+        else pVant13[c] += val;
+      }
+    }
     const tbl13 = comps13.length ? buildRubTable(p.m, comps13, "13º - Segunda Parcela", grand13Vant, grand13Desc) : "";
-    if (tbl13) {
-      count13++;
-      blocks13Html += `
-        <div class="rep-person">
-          <div class="rep-person-hdr">Matrícula: ${escapeHtml(p.m)} &nbsp;—&nbsp; ${escapeHtml(p.n)}</div>
-          <div class="rep-rubricas-wrap">${tbl13}</div>
-        </div>`;
-    }
-  }
+    if (!tblMensal && !tbl13) continue;
+    countPeople++;
 
-  const section13Html = (comps13.length && blocks13Html) ? `
-    <div style="margin-top:22px;padding-top:12px;border-top:2px solid #0f172a;page-break-before:always;break-before:page;">
-      <div class="rep-grand-title" style="margin-bottom:8px;font-size:10pt;">Folha: 13º - Segunda Parcela</div>
-      ${blocks13Html}
-      <div class="rep-grand-total">
-        <div class="rep-grand-title">TOTAL GERAL — 13º - Segunda Parcela (${count13} magistrado(s))</div>
+    const totalMensalAfter = tblMensal ? `
+      <div class="rep-grand-total" style="margin-top:4px;margin-bottom:4px;margin-left:20px;border-top:none;padding-top:2px;">
+        <div class="rep-grand-title">TOTAL GERAL — MENSAL</div>
+        <table class="rep-tbl">
+          <thead>
+            <tr>
+              <th>Resumo (Mensal)</th>
+              ${comps.map(c => `<th>${c}</th>`).join("")}
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="rep-tot">
+              <td>Total de Vantagens</td>
+              ${comps.map(c => `<td class="num">${formatBRL(pVantM[c])}</td>`).join("")}
+            </tr>
+            <tr class="rep-tot">
+              <td>Total de Descontos</td>
+              ${comps.map(c => `<td class="num">${formatBRL(pDescM[c])}</td>`).join("")}
+            </tr>
+            <tr class="rep-tot-liq">
+              <td>Total Líquido</td>
+              ${comps.map(c => `<td class="num">${formatBRL(pVantM[c] - pDescM[c])}</td>`).join("")}
+            </tr>
+          </tbody>
+        </table>
+      </div>` : "";
+
+    const total13After = tbl13 ? `
+      <div class="rep-grand-total" style="margin-top:4px;margin-left:20px;border-top:none;padding-top:2px;">
+        <div class="rep-grand-title">TOTAL GERAL — 13º - Segunda Parcela</div>
         <table class="rep-tbl">
           <thead>
             <tr>
@@ -1411,20 +1392,31 @@ function renderReport(allPeople = false) {
           <tbody>
             <tr class="rep-tot">
               <td>Total de Vantagens</td>
-              ${comps13.map(c => `<td class="num">${formatBRL(grand13Vant[c])}</td>`).join("")}
+              ${comps13.map(c => `<td class="num">${formatBRL(pVant13[c])}</td>`).join("")}
             </tr>
             <tr class="rep-tot">
               <td>Total de Descontos</td>
-              ${comps13.map(c => `<td class="num">${formatBRL(grand13Desc[c])}</td>`).join("")}
+              ${comps13.map(c => `<td class="num">${formatBRL(pDesc13[c])}</td>`).join("")}
             </tr>
             <tr class="rep-tot-liq">
               <td>Total Líquido</td>
-              ${comps13.map(c => `<td class="num">${formatBRL(grand13Vant[c] - grand13Desc[c])}</td>`).join("")}
+              ${comps13.map(c => `<td class="num">${formatBRL(pVant13[c] - pDesc13[c])}</td>`).join("")}
             </tr>
           </tbody>
         </table>
-      </div>
-    </div>` : "";
+      </div>` : "";
+
+    blocksHtml += `
+      <div class="rep-person">
+        <div class="rep-person-hdr">Matrícula: ${escapeHtml(p.m)} &nbsp;—&nbsp; ${escapeHtml(p.n)}</div>
+        <div class="rep-rubricas-wrap">
+          ${tblMensal}
+        </div>
+        ${totalMensalAfter}
+        ${tbl13 ? `<div class="rep-rubricas-wrap" style="margin-top:10px;padding-top:8px;border-top:2px solid #0f172a;"><div style="background:#e2e8f0;border:1px solid #94a3b8;padding:3px 7px;font-size:8.4pt;font-weight:700;color:#0f172a;margin-bottom:3px;">Folha: 13º - Segunda Parcela</div>${tbl13}</div>` : ""}
+        ${total13After}
+      </div>`;
+  }
 
   reportArea.innerHTML = `
     <div class="rep-header">
@@ -1432,41 +1424,15 @@ function renderReport(allPeople = false) {
         <img src="${LOGO_DATA_URI}" alt="TJPE">
         <div>
           <div style="font-size:10.5pt;font-weight:700;">TRIBUNAL DE JUSTIÇA DO ESTADO DE PERNAMBUCO</div>
-          <div style="font-size:8.5pt;">Relatório Analítico por Magistrado e Competência · Folha: MENSAL · Ativos</div>
+          <div style="font-size:8.5pt;">Relatório Analítico por Magistrado e Competência · Ativos</div>
         </div>
       </div>
       <div style="font-size:8pt;text-align:right;">
         <div>${nowFormatted()}</div>
-        <div>${countMensal} magistrado(s)</div>
+        <div>${countPeople} magistrado(s)</div>
       </div>
     </div>
-    ${blocksMensalHtml}
-    <div class="rep-grand-total">
-      <div class="rep-grand-title">TOTAL GERAL — MENSAL (${countMensal} magistrado(s))</div>
-      <table class="rep-tbl">
-        <thead>
-          <tr>
-            <th>Resumo (Mensal)</th>
-            ${comps.map(c => `<th>${c}</th>`).join("")}
-          </tr>
-        </thead>
-        <tbody>
-          <tr class="rep-tot">
-            <td>Total de Vantagens</td>
-            ${comps.map(c => `<td class="num">${formatBRL(grandVant[c])}</td>`).join("")}
-          </tr>
-          <tr class="rep-tot">
-            <td>Total de Descontos</td>
-            ${comps.map(c => `<td class="num">${formatBRL(grandDesc[c])}</td>`).join("")}
-          </tr>
-          <tr class="rep-tot-liq">
-            <td>Total Líquido</td>
-            ${comps.map(c => `<td class="num">${formatBRL(grandVant[c] - grandDesc[c])}</td>`).join("")}
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    ${section13Html}
+    ${blocksHtml}
   `;
 }
 
@@ -1494,8 +1460,6 @@ function exportContrachequePdf() {
 if (DATA.people.length) {
   selectPerson(DATA.people[0].m);
 } else {
-  populateCompsFor(null);
-  updateFolhas();
   renderReport();
 }
 </script>
